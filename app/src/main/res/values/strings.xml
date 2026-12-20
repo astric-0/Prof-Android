@@ -1,3 +1,9 @@
 <resources>
     <string name="app_name">Prof</string>
+    <string name="overlay_channel_name">Floating Chat Bubbles</string>
+    <string name="overlay_channel_desc">Keeps Prof chat bubbles available over other apps.</string>
+    <string name="overlay_notification_title">Prof bubbles active</string>
+    <string name="overlay_notification_text">Tap the floating bubble to open a mini chat window.</string>
+    <string name="overlay_action_close">Close</string>
+    <string name="overlay_action_open">Open</string>
 </resources>

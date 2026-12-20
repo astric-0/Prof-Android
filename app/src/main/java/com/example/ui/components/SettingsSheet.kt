@@ -17,8 +17,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -35,7 +37,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,7 +50,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.AccentMode
+import com.example.data.AppFontChoice
 import com.example.data.DockSide
+import com.example.data.LocalAppSettings
 import com.example.data.PreferencesDoc
 import com.example.data.ProfDoc
 import com.example.data.ProfThemeMode
@@ -60,19 +67,27 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsSheet(
     prefs: PreferencesDoc,
+    localSettings: LocalAppSettings,
     allProfs: List<ProfDoc>,
     customProfs: List<ProfDoc>,
-    bubblesEnabled: Boolean,
+    hasOverlayPermission: Boolean,
+    activeProfAccent: Color,
     userEmail: String?,
     onDismiss: () -> Unit,
     onSetTheme: (ProfThemeMode) -> Unit,
+    onSetAccentMode: (AccentMode) -> Unit,
+    onPickCustomAccentHex: (String) -> Unit,
+    onSetFontChoice: (AppFontChoice) -> Unit,
     onSetFontScale: (Double) -> Unit,
+    onSetImmersiveFullscreen: (Boolean) -> Unit,
     onSetReplyLength: (Int) -> Unit,
-    onSetBubblesEnabled: (Boolean) -> Unit,
+    onToggleOverlayBubbles: (Boolean) -> Unit,
+    onRequestOverlayPermission: () -> Unit,
     onSetAutoFork: (Boolean) -> Unit,
     onSetDefaultProf: (String) -> Unit,
     onSetDockSide: (DockSide) -> Unit,
     onDeleteCustomProf: (String) -> Unit,
+    onOpenProfDesigner: (ProfDoc?) -> Unit,
     onSignOut: () -> Unit
 ) {
     val palette = ProfColors.current
@@ -115,28 +130,107 @@ fun SettingsSheet(
                     }
                 }
                 Spacer(Modifier.height(4.dp))
-                Text("Text scale", style = MaterialTheme.typography.labelMedium, color = palette.textMuted)
+                AccentSelectorSection(
+                    accentMode = localSettings.accentMode,
+                    customAccentHex = localSettings.customAccentHex,
+                    activeProfAccent = activeProfAccent,
+                    onSelectMode = onSetAccentMode,
+                    onPickCustomHex = onPickCustomAccentHex
+                )
+                Spacer(Modifier.height(4.dp))
+                Text("Font", style = MaterialTheme.typography.labelMedium, color = palette.textMuted)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(0.88 to "Compact", 1.0 to "Normal", 1.14 to "Large").forEach { (scale, label) ->
+                    AppFontChoice.entries.forEach { choice ->
                         FilterChip(
-                            selected = kotlin.math.abs(prefs.fontScale - scale) < 0.05,
-                            onClick = { onSetFontScale(scale) },
-                            label = { Text(label, fontSize = 12.sp) }
+                            selected = localSettings.fontChoice == choice,
+                            onClick = { onSetFontChoice(choice) },
+                            label = { Text(choice.label, fontSize = 12.sp) },
+                            modifier = Modifier.testTag("font_${choice.wireValue}")
                         )
                     }
                 }
+                Spacer(Modifier.height(4.dp))
+                var sliderScale by remember { mutableFloatStateOf(localSettings.fontScale) }
+                LaunchedEffect(localSettings.fontScale) {
+                    sliderScale = localSettings.fontScale
+                }
+                val percent = (sliderScale * 100f).roundToInt()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Text size · $percent%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.textMuted
+                    )
+                    if (kotlin.math.abs(sliderScale - 1.0f) > 0.02f) {
+                        TextButton(
+                            onClick = {
+                                sliderScale = 1.0f
+                                onSetFontScale(1.0)
+                            },
+                            modifier = Modifier.testTag("reset_font_scale_button")
+                        ) {
+                            Text("Reset", fontSize = 11.sp)
+                        }
+                    }
+                }
+                Text(
+                    text = "Sample chat text preview",
+                    fontSize = (13f * sliderScale).sp,
+                    lineHeight = (18f * sliderScale).sp,
+                    color = palette.textMain
+                )
+                Slider(
+                    value = sliderScale,
+                    onValueChange = { sliderScale = it },
+                    onValueChangeFinished = { onSetFontScale(sliderScale.toDouble()) },
+                    valueRange = 0.55f..1.80f,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("font_scale_slider")
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("55%", fontSize = 10.sp, color = palette.textMuted)
+                    Text("100%", fontSize = 10.sp, color = palette.textMuted)
+                    Text("180%", fontSize = 10.sp, color = palette.textMuted)
+                }
+                Spacer(Modifier.height(4.dp))
+                ToggleRow(
+                    title = "Immersive fullscreen (notch-aware)",
+                    subtitle = "Hides status bar clock & battery and moves the top bar around the camera cutout.",
+                    checked = localSettings.immersiveFullscreen,
+                    onCheckedChange = onSetImmersiveFullscreen
+                )
             }
 
             HorizontalDivider(color = palette.borderMain)
 
-            // Bubbles & Layout (replaces Ghost Mode / Pin)
-            SettingsSection("Chat Bubbles & Layout") {
+            // Bubbles & Layout
+            SettingsSection("Floating Chat Bubbles & Layout") {
                 ToggleRow(
-                    title = "Floating session bubbles",
-                    subtitle = "Draggable Messenger-style chat heads to switch, pin, or create sessions.",
-                    checked = bubblesEnabled,
-                    onCheckedChange = onSetBubblesEnabled
+                    title = "Floating chat bubbles",
+                    subtitle = if (hasOverlayPermission) {
+                        "Stays on screen over other apps and opens a resizable mini chat window."
+                    } else {
+                        "Needs \"Display over other apps\" permission to float over other apps."
+                    },
+                    checked = localSettings.overlayBubblesEnabled && hasOverlayPermission,
+                    onCheckedChange = onToggleOverlayBubbles
                 )
+                if (!hasOverlayPermission) {
+                    OutlinedButton(
+                        onClick = onRequestOverlayPermission,
+                        modifier = Modifier.fillMaxWidth().testTag("grant_overlay_permission_button")
+                    ) {
+                        Text("Allow display over other apps")
+                    }
+                }
                 Text(
                     text = "Default reply depth: ${lengthPreset.level}/5 · ${lengthPreset.label}",
                     fontFamily = JetBrainsMonoFontFamily,
@@ -186,6 +280,17 @@ fun SettingsSheet(
                         )
                     }
                 }
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onOpenProfDesigner(null)
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("settings_design_prof_button")
+                ) {
+                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text("Design or tweak a Prof with chat")
+                }
                 if (customProfs.isNotEmpty()) {
                     customProfs.forEach { prof ->
                         Row(
@@ -193,9 +298,28 @@ fun SettingsSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("${prof.name} — ${prof.title}", style = MaterialTheme.typography.bodySmall, color = palette.textMain)
-                            IconButton(onClick = { onDeleteCustomProf(prof.id) }) {
-                                Icon(Icons.Outlined.Delete, contentDescription = "Remove ${prof.name}", tint = MaterialTheme.colorScheme.error)
+                            Text(
+                                "${prof.name} — ${prof.title}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textMain,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Row {
+                                IconButton(
+                                    onClick = {
+                                        onDismiss()
+                                        onOpenProfDesigner(prof)
+                                    }
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Edit,
+                                        contentDescription = "Tweak ${prof.name}",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                IconButton(onClick = { onDeleteCustomProf(prof.id) }) {
+                                    Icon(Icons.Outlined.Delete, contentDescription = "Remove ${prof.name}", tint = MaterialTheme.colorScheme.error)
+                                }
                             }
                         }
                     }

@@ -42,17 +42,47 @@ val StatusGood = Color(0xFF3B82F6)
 val StatusAgain = Color(0xFFEF4444)
 val WarningAmber = Color(0xFFF59E0B)
 
-fun parseProfAccent(hex: String?): Color {
-    if (hex.isNullOrBlank()) return AccentDev
+// Android baseline fallback accent (used when dynamic color is unavailable on API < 31)
+val AndroidDefaultAccentDark = Color(0xFFD0BCFF)
+val AndroidDefaultAccentLight = Color(0xFF6750A4)
+
+// Curated swatches for the accent color picker
+val PresetAccentHexes = listOf(
+    "#3B82F6", // Blue
+    "#6366F1", // Indigo
+    "#7C3AED", // Violet
+    "#EC4899", // Pink
+    "#E11D48", // Rose
+    "#F97316", // Orange
+    "#D97706", // Amber
+    "#10B981", // Emerald
+    "#0D9488", // Teal
+    "#06B6D4"  // Cyan
+)
+
+fun parseProfAccent(hex: String?, fallback: Color = AccentDev): Color {
+    if (hex.isNullOrBlank()) return fallback
     return try {
         val cleaned = hex.trim().removePrefix("#")
         val value = cleaned.toLong(16)
         when (cleaned.length) {
             6 -> Color(0xFF000000L or value)
             8 -> Color(value)
-            else -> AccentDev
+            else -> fallback
         }
     } catch (_: Exception) {
-        AccentDev
+        fallback
     }
+}
+
+fun Color.toHexRgb(): String {
+    val r = (red * 255f).toInt().coerceIn(0, 255)
+    val g = (green * 255f).toInt().coerceIn(0, 255)
+    val b = (blue * 255f).toInt().coerceIn(0, 255)
+    return String.format("#%02X%02X%02X", r, g, b)
+}
+
+fun contrastOnAccent(accent: Color): Color {
+    val luminance = 0.2126f * accent.red + 0.7152f * accent.green + 0.0722f * accent.blue
+    return if (luminance > 0.62f) Color(0xFF111827) else Color.White
 }

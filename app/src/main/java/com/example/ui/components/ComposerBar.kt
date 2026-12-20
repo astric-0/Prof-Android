@@ -1,6 +1,13 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -195,7 +202,7 @@ fun ComposerBar(
     modifier: Modifier = Modifier
 ) {
     val palette = ProfColors.current
-    val accent = parseProfAccent(activeProf?.accent)
+    val accent = MaterialTheme.colorScheme.primary
     val clipboard = LocalClipboardManager.current
     var showProfMenu by remember { mutableStateOf(false) }
     var showLengthSlider by remember { mutableStateOf(false) }
@@ -236,7 +243,7 @@ fun ComposerBar(
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            // Inline collapsible Reply Length slider (replaces bulky top Ghost/Len bar)
+            // Inline collapsible Reply Length slider
             AnimatedVisibility(visible = showLengthSlider) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -422,11 +429,20 @@ fun ComposerBar(
                         )
                         .testTag(if (isStreaming) "stop_button" else "send_button")
                 ) {
-                    Icon(
-                        imageVector = if (isStreaming) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = if (isStreaming) "Stop generation" else "Send message",
-                        modifier = Modifier.size(20.dp)
-                    )
+                    AnimatedContent(
+                        targetState = isStreaming,
+                        transitionSpec = {
+                            (scaleIn(initialScale = 0.65f, animationSpec = tween(160)) + fadeIn(tween(150))) togetherWith
+                                (scaleOut(targetScale = 0.65f, animationSpec = tween(120)) + fadeOut(tween(120)))
+                        },
+                        label = "send_stop_swap"
+                    ) { streaming ->
+                        Icon(
+                            imageVector = if (streaming) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = if (streaming) "Stop generation" else "Send message",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }

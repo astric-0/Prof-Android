@@ -228,7 +228,7 @@ private fun AuthContentColumn(
             color = DarkTextMain
         )
         Text(
-            text = "Your calm, multi-persona AI tutor for engineering, philosophy, and lyrics—complete with real-time reply depth, Ghost mode, quizzes, and spaced-repetition lessons.",
+            text = "Your calm, multi-persona AI tutor for engineering, philosophy, and lyrics—complete with real-time reply depth, floating chat bubbles, quizzes, and spaced-repetition lessons.",
             style = MaterialTheme.typography.bodyMedium,
             color = DarkTextMuted,
             textAlign = TextAlign.Center

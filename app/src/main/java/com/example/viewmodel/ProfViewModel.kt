@@ -3,11 +3,15 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AccentMode
+import com.example.data.AppFontChoice
+import com.example.data.AppPreferencesStore
 import com.example.data.AskMode
 import com.example.data.DefaultProfs
 import com.example.data.DockSide
 import com.example.data.GeminiTutorEngine
 import com.example.data.LessonDoc
+import com.example.data.LocalAppSettings
 import com.example.data.MessageDoc
 import com.example.data.PreferencesDoc
 import com.example.data.ProfDoc
@@ -28,7 +32,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -58,6 +64,7 @@ data class ProfNotice(
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProfViewModel(
     private val repository: ProfRepository,
+    private val localPrefsStore: AppPreferencesStore,
     private val engine: GeminiTutorEngine = GeminiTutorEngine()
 ) : ViewModel() {
 
@@ -91,6 +98,24 @@ class ProfViewModel(
     private val _bubblesEnabled = MutableStateFlow(true)
     val bubblesEnabled: StateFlow<Boolean> = _bubblesEnabled.asStateFlow()
 
+    val localSettings: StateFlow<LocalAppSettings> = localPrefsStore.settings
+        .catch { emit(LocalAppSettings()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, LocalAppSettings())
+
+    init {
+        viewModelScope.launch {
+            localPrefsStore.settings.collect { settings ->
+                _bubblesEnabled.value = settings.bubblesEnabled
+                if (_openTabIds.value.isEmpty() && settings.pinnedSessionIds.isNotEmpty()) {
+                    _openTabIds.value = settings.pinnedSessionIds
+                }
+                if (_activeSessionId.value == null && !settings.activeSessionId.isNullOrBlank()) {
+                    _activeSessionId.value = settings.activeSessionId
+                }
+            }
+        }
+    }
+
     private fun Throwable.unwrapFirestoreMessage(fallback: String): Pair<Boolean, String> {
         val fsError = generateSequence(this) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
@@ -122,10 +147,18 @@ class ProfViewModel(
 
     val activeMessages: StateFlow<UiState<List<MessageDoc>>> = _activeSessionId
         .flatMapLatest { sid ->
-            if (sid.isNullOrBlank()) flowOf(emptyList())
-            else repository.observeMessages(sid)
+            if (sid.isNullOrBlank()) {
+                flowOf<UiState<List<MessageDoc>>>(UiState.Success(emptyList()))
+            } else {
+                flow<UiState<List<MessageDoc>>> {
+                    emit(UiState.Loading)
+                    emitAll(
+                        repository.observeMessages(sid)
+                            .map<List<MessageDoc>, UiState<List<MessageDoc>>> { UiState.Success(it) }
+                    )
+                }
+            }
         }
-        .map<List<MessageDoc>, UiState<List<MessageDoc>>> { UiState.Success(it) }
         .catch { error ->
             val (isPureCancel, msg) = error.unwrapFirestoreMessage("Failed to load messages.")
             if (isPureCancel) throw error
@@ -154,7 +187,13 @@ class ProfViewModel(
     val preferences: StateFlow<PreferencesDoc> = repository.observePreferences()
         .map { doc ->
             prefsDocExists = doc != null
-            doc ?: PreferencesDoc()
+            val resolved = doc ?: PreferencesDoc()
+            // Keep local cache synced so the floating bubble service always mirrors the selected theme (e.g. Pure Black)
+            viewModelScope.launch {
+                localPrefsStore.setCachedThemeMode(ProfThemeMode.fromWire(resolved.theme))
+                localPrefsStore.setCachedReplyLength(resolved.replyLength.toInt())
+            }
+            resolved
         }
         .catch { error ->
             val (isPureCancel, msg) = error.unwrapFirestoreMessage("Failed to load preferences.")
@@ -199,8 +238,15 @@ class ProfViewModel(
         _activeSessionId.value = sessionId
         _localProfOverride.value = null
         _composerMode.value = AskMode.EXPLAIN
-        if (sessionId !in _openTabIds.value) {
-            _openTabIds.value = (_openTabIds.value + sessionId).takeLast(8)
+        val updatedPins = if (sessionId !in _openTabIds.value) {
+            (_openTabIds.value + sessionId).takeLast(8)
+        } else {
+            _openTabIds.value
+        }
+        _openTabIds.value = updatedPins
+        viewModelScope.launch {
+            localPrefsStore.setActiveSessionId(sessionId)
+            localPrefsStore.setPinnedSessionIds(updatedPins)
         }
         val linkedSlug = currentSessions().firstOrNull { it.id == sessionId }?.lessonSlug
         if (!linkedSlug.isNullOrBlank()) {
@@ -211,20 +257,69 @@ class ProfViewModel(
     fun closeTab(sessionId: String) {
         val updated = _openTabIds.value.filterNot { it == sessionId }
         _openTabIds.value = updated
-        if (_activeSessionId.value == sessionId) {
-            _activeSessionId.value = updated.lastOrNull()
+        val nextActive = if (_activeSessionId.value == sessionId) {
+            updated.lastOrNull()
                 ?: currentSessions().firstOrNull { !it.archived && it.id != sessionId }?.id
+        } else {
+            _activeSessionId.value
+        }
+        _activeSessionId.value = nextActive
+        viewModelScope.launch {
+            localPrefsStore.setPinnedSessionIds(updated)
+            localPrefsStore.setActiveSessionId(nextActive)
         }
     }
 
     fun setBubblesEnabled(enabled: Boolean) {
         _bubblesEnabled.value = enabled
-        if (enabled && _openTabIds.value.isEmpty()) {
+        val seedPins = if (enabled && _openTabIds.value.isEmpty()) {
             val seedId = _activeSessionId.value
                 ?: currentSessions().firstOrNull { !it.archived }?.id
             if (seedId != null) {
                 _openTabIds.value = listOf(seedId)
+                listOf(seedId)
+            } else emptyList()
+        } else {
+            _openTabIds.value
+        }
+        viewModelScope.launch {
+            localPrefsStore.setBubblesEnabled(enabled)
+            if (seedPins.isNotEmpty()) localPrefsStore.setPinnedSessionIds(seedPins)
+        }
+    }
+
+    fun setOverlayBubblesEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            localPrefsStore.setOverlayBubblesEnabled(enabled)
+            if (enabled) {
+                localPrefsStore.setBubblesEnabled(true)
+                localPrefsStore.setPinnedSessionIds(_openTabIds.value)
+                localPrefsStore.setActiveSessionId(_activeSessionId.value)
             }
+        }
+    }
+
+    fun setAccentMode(mode: AccentMode) {
+        viewModelScope.launch {
+            localPrefsStore.setAccentMode(mode)
+        }
+    }
+
+    fun setCustomAccentHex(hex: String) {
+        viewModelScope.launch {
+            localPrefsStore.setCustomAccentHex(hex)
+        }
+    }
+
+    fun setFontChoice(choice: AppFontChoice) {
+        viewModelScope.launch {
+            localPrefsStore.setFontChoice(choice)
+        }
+    }
+
+    fun setImmersiveFullscreen(enabled: Boolean) {
+        viewModelScope.launch {
+            localPrefsStore.setImmersiveFullscreen(enabled)
         }
     }
 
@@ -234,8 +329,13 @@ class ProfViewModel(
             closeTab(sessionId)
             showNotice("Removed from bubbles.")
         } else {
-            _openTabIds.value = (current + sessionId).takeLast(8)
+            val updated = (current + sessionId).takeLast(8)
+            _openTabIds.value = updated
             _bubblesEnabled.value = true
+            viewModelScope.launch {
+                localPrefsStore.setPinnedSessionIds(updated)
+                localPrefsStore.setBubblesEnabled(true)
+            }
             showNotice("Pinned to chat bubbles.")
         }
     }
@@ -250,6 +350,10 @@ class ProfViewModel(
         }
         _openTabIds.value = combined
         _bubblesEnabled.value = true
+        viewModelScope.launch {
+            localPrefsStore.setPinnedSessionIds(combined)
+            localPrefsStore.setBubblesEnabled(true)
+        }
         showNotice(
             if (combined.isEmpty()) "No sessions to pin yet."
             else "Pinned ${combined.size} recent session${if (combined.size == 1) "" else "s"}."
@@ -279,11 +383,15 @@ class ProfViewModel(
                 routeFrom = parent?.id
             )
             result.onSuccess { newId ->
-                _openTabIds.value = (_openTabIds.value + newId).takeLast(8)
+                val updated = (_openTabIds.value + newId).takeLast(8)
+                _openTabIds.value = updated
                 _activeSessionId.value = newId
                 _localProfOverride.value = null
                 _composerMode.value = AskMode.ASIDE
                 _bubblesEnabled.value = true
+                localPrefsStore.setPinnedSessionIds(updated)
+                localPrefsStore.setActiveSessionId(newId)
+                localPrefsStore.setBubblesEnabled(true)
                 showNotice("Branched quick aside bubble.")
             }.onFailure { err ->
                 showNotice(err.localizedMessage ?: "Couldn't create aside.", isError = true)
@@ -292,22 +400,18 @@ class ProfViewModel(
     }
 
     fun createNewSession(profId: String? = null) {
+        val prefs = preferences.value
+        val chosenProf = when {
+            !profId.isNullOrBlank() && profId != "auto" -> profId
+            prefs.defaultProfId != "auto" -> prefs.defaultProfId
+            else -> "dev"
+        }
+        // Keep new chats local as a blank draft — only create the Firestore session once a prompt is sent.
+        _activeSessionId.value = null
+        _localProfOverride.value = chosenProf
+        _composerMode.value = AskMode.EXPLAIN
         viewModelScope.launch {
-            val prefs = preferences.value
-            val chosenProf = when {
-                !profId.isNullOrBlank() && profId != "auto" -> profId
-                prefs.defaultProfId != "auto" -> prefs.defaultProfId
-                else -> "dev"
-            }
-            val result = repository.createSession(title = "New session", profId = chosenProf)
-            result.onSuccess { newId ->
-                _openTabIds.value = (_openTabIds.value + newId).takeLast(8)
-                _activeSessionId.value = newId
-                _localProfOverride.value = null
-                _composerMode.value = AskMode.EXPLAIN
-            }.onFailure { err ->
-                showNotice(err.localizedMessage ?: "Couldn't create session.", isError = true)
-            }
+            localPrefsStore.setActiveSessionId(null)
         }
     }
 
@@ -755,16 +859,25 @@ class ProfViewModel(
         }
     }
 
-    fun setTheme(mode: ProfThemeMode) = updatePreferences { it.copy(theme = mode.wireValue) }
-    fun setReplyLength(level: Int) = updatePreferences { it.copy(replyLength = level.coerceIn(1, 5).toLong()) }
-    fun setGhostMode(enabled: Boolean) = updatePreferences { it.copy(ghostMode = enabled) }
-    fun setGhostOpacity(opacity: Float) = updatePreferences { it.copy(ghostOpacity = opacity.toDouble().coerceIn(0.15, 1.0)) }
-    fun setFadeDelayMs(ms: Long) = updatePreferences { it.copy(fadeDelayMs = ms.coerceIn(0L, 3000L)) }
+    fun setTheme(mode: ProfThemeMode) {
+        updatePreferences { it.copy(theme = mode.wireValue) }
+        viewModelScope.launch { localPrefsStore.setCachedThemeMode(mode) }
+    }
+
+    fun setReplyLength(level: Int) {
+        val clamped = level.coerceIn(1, 5)
+        updatePreferences { it.copy(replyLength = clamped.toLong()) }
+        viewModelScope.launch { localPrefsStore.setCachedReplyLength(clamped) }
+    }
     fun setShowVisibilityBar(show: Boolean) = updatePreferences { it.copy(showVisibilityBar = show) }
     fun setAutoFork(enabled: Boolean) = updatePreferences { it.copy(autoFork = enabled) }
     fun setDefaultProf(profId: String) = updatePreferences { it.copy(defaultProfId = profId) }
     fun setDockSide(side: DockSide) = updatePreferences { it.copy(dockSide = side.wireValue) }
-    fun setFontScale(scale: Double) = updatePreferences { it.copy(fontScale = scale.coerceIn(0.85, 1.2)) }
+    fun setFontScale(scale: Double) {
+        val wide = scale.coerceIn(0.55, 1.80)
+        viewModelScope.launch { localPrefsStore.setFontScale(wide.toFloat()) }
+        updatePreferences { it.copy(fontScale = wide.coerceIn(0.8, 1.3)) }
+    }
 
     fun saveCustomProf(
         id: String,

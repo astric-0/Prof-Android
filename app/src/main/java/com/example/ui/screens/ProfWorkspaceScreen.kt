@@ -1,7 +1,29 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.app.Activity
+import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,9 +35,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -27,7 +51,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.BubbleChart
 import androidx.compose.material.icons.outlined.CallSplit
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -39,6 +62,7 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Undo
 import androidx.compose.material.icons.outlined.ViewSidebar
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
@@ -59,9 +83,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -69,17 +96,33 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.data.AskMode
 import com.example.data.DefaultProfs
@@ -91,13 +134,15 @@ import com.example.data.ProtocolParser
 import com.example.data.SessionDoc
 import com.example.data.UiState
 import com.example.firebase.signOutFromProf
+import com.example.overlay.ChatHeadOverlayService
+import com.example.overlay.OverlayPermissionHelper
 import com.example.ui.components.AddCustomProfSheet
 import com.example.ui.components.BubbleSessionPickerSheet
-import com.example.ui.components.ChatBubbleOverlay
 import com.example.ui.components.ComposerBar
 import com.example.ui.components.CorrectionCornerCard
 import com.example.ui.components.LessonDetailPane
 import com.example.ui.components.PersonaAvatar
+import com.example.ui.components.ProfArchitectSheet
 import com.example.ui.components.ProfMarkdownView
 import com.example.ui.components.QuizScoreBadgeCard
 import com.example.ui.components.SettingsSheet
@@ -108,6 +153,7 @@ import com.example.ui.theme.ProfColors
 import com.example.ui.theme.ProfTheme
 import com.example.ui.theme.StatusAgain
 import com.example.ui.theme.parseProfAccent
+import com.example.ui.theme.resolveAccentColor
 import com.example.viewmodel.ProfViewModel
 import com.example.viewmodel.StreamingTurnState
 import kotlinx.coroutines.launch
@@ -135,7 +181,7 @@ fun ProfWorkspaceScreen(
     val notice by viewModel.notice.collectAsState()
     val composerMode by viewModel.composerMode.collectAsState()
     val localProfOverride by viewModel.localProfOverride.collectAsState()
-    val bubblesEnabled by viewModel.bubblesEnabled.collectAsState()
+    val localSettings by viewModel.localSettings.collectAsState()
 
     val allProfs = remember(customProfs) { DefaultProfs.mergeWithCustom(customProfs) }
     val sessions = (sessionsState as? UiState.Success)?.data ?: emptyList()
@@ -155,17 +201,115 @@ fun ProfWorkspaceScreen(
 
     val themeMode = ProfThemeMode.fromWire(prefs.theme)
     val dockSide = DockSide.fromWire(prefs.dockSide)
-    val accentColor = parseProfAccent(activeProf.accent)
+    val activeProfAccent = parseProfAccent(activeProf.accent)
+    val accentColor = remember(context, themeMode, localSettings.accentMode, localSettings.customAccentHex, activeProf.accent) {
+        resolveAccentColor(
+            context = context,
+            isDark = themeMode != ProfThemeMode.LIGHT,
+            accentMode = localSettings.accentMode,
+            customHex = localSettings.customAccentHex,
+            activeProfAccentHex = activeProf.accent
+        )
+    }
 
     var inputText by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
     var showAddProf by remember { mutableStateOf(false) }
+    var showProfArchitect by remember { mutableStateOf(false) }
+    var architectTargetProf by remember { mutableStateOf<ProfDoc?>(null) }
     var showBubblePicker by remember { mutableStateOf(false) }
     var showQuickControls by remember { mutableStateOf(false) } // Collapsible, closed by default!
     var showSidebarTablet by remember { mutableStateOf(true) }
     var showLessonPane by remember { mutableStateOf(false) }
+    var showOverlayPermissionDialog by remember { mutableStateOf(false) }
+    var hasOverlayPermission by remember { mutableStateOf(OverlayPermissionHelper.canDrawOverlays(context)) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val snackbarHostState = remember { SnackbarHostState() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        // Start overlay service quietly hidden while Prof is open; it appears once minimized/closed.
+        if (OverlayPermissionHelper.canDrawOverlays(context)) {
+            ChatHeadOverlayService.start(context, activeSessionId, appInForeground = true)
+        }
+    }
+
+    fun startOverlayBubblesFlow() {
+        if (!OverlayPermissionHelper.canDrawOverlays(context)) {
+            showOverlayPermissionDialog = true
+            return
+        }
+        viewModel.setOverlayBubblesEnabled(true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            ChatHeadOverlayService.start(context, activeSessionId, appInForeground = true)
+        }
+        viewModel.showNotice("Bubble ready — it appears when you minimize or close Prof.")
+    }
+
+    fun toggleOverlayBubbles(enable: Boolean) {
+        if (enable) {
+            startOverlayBubblesFlow()
+        } else {
+            viewModel.setOverlayBubblesEnabled(false)
+            ChatHeadOverlayService.stop(context)
+            viewModel.showNotice("Overlay bubbles turned off.")
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, localSettings.overlayBubblesEnabled, activeSessionId) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> {
+                    val granted = OverlayPermissionHelper.canDrawOverlays(context)
+                    hasOverlayPermission = granted
+                    if (granted && localSettings.overlayBubblesEnabled) {
+                        ChatHeadOverlayService.start(context, activeSessionId, appInForeground = true)
+                        ChatHeadOverlayService.setAppInForeground(context, true)
+                    } else {
+                        ChatHeadOverlayService.setAppInForeground(context, true)
+                    }
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    if (localSettings.overlayBubblesEnabled && OverlayPermissionHelper.canDrawOverlays(context)) {
+                        ChatHeadOverlayService.setAppInForeground(context, false)
+                    }
+                }
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val hostView = LocalView.current
+    DisposableEffect(context, localSettings.immersiveFullscreen) {
+        val activity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+            .filterIsInstance<Activity>()
+            .firstOrNull()
+        val window = activity?.window
+        if (window != null) {
+            val controller = WindowCompat.getInsetsController(window, hostView)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (localSettings.immersiveFullscreen) {
+                controller.hide(WindowInsetsCompat.Type.statusBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.statusBars())
+            }
+        }
+        onDispose {
+            if (window != null && localSettings.immersiveFullscreen) {
+                WindowCompat.getInsetsController(window, hostView)
+                    .show(WindowInsetsCompat.Type.statusBars())
+            }
+        }
+    }
 
     LaunchedEffect(notice) {
         notice?.let { n ->
@@ -182,7 +326,11 @@ fun ProfWorkspaceScreen(
         }
     }
 
-    ProfTheme(themeMode = themeMode, accentColor = accentColor) {
+    ProfTheme(
+        themeMode = themeMode,
+        accentColor = accentColor,
+        fontChoice = localSettings.fontChoice
+    ) {
         val palette = ProfColors.current
 
         BoxWithConstraints(
@@ -231,6 +379,11 @@ fun ProfWorkspaceScreen(
                         showAddProf = true
                         if (!isMediumTablet) scope.launch { drawerState.close() }
                     },
+                    onOpenProfDesigner = { target ->
+                        architectTargetProf = target
+                        showProfArchitect = true
+                        if (!isMediumTablet) scope.launch { drawerState.close() }
+                    },
                     modifier = Modifier.width(if (isExpandedTablet) 290.dp else 270.dp)
                 )
             }
@@ -238,47 +391,56 @@ fun ProfWorkspaceScreen(
             val mainChatContent: @Composable (Modifier) -> Unit = { chatModifier ->
                 Scaffold(
                     containerColor = palette.bgApp,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     modifier = chatModifier
-                ) { innerPadding ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = innerPadding.calculateTopPadding())
-                    ) {
+                ) { _ ->
+                    Box(modifier = Modifier.fillMaxSize()) {
                         Column(modifier = Modifier.fillMaxSize()) {
-                            // Ultra-slim single-row header for active session
+                            // Ultra-slim single-row header for active session (draws edge-to-edge behind status bar)
                             SlimSessionHeader(
                                 isTablet = isMediumTablet,
+                                immersiveFullscreen = localSettings.immersiveFullscreen,
                                 activeSession = activeSession,
                                 activeProf = activeProf,
+                                accentColor = accentColor,
                                 pinnedCount = openTabIds.size.coerceAtLeast(if (activeSession != null) 1 else 0),
-                                bubblesEnabled = bubblesEnabled,
                                 quickControlsExpanded = showQuickControls,
                                 hasLinkedLesson = selectedLesson != null,
                                 onMenuClick = {
                                     if (isMediumTablet) showSidebarTablet = !showSidebarTablet
                                     else scope.launch { drawerState.open() }
                                 },
-                                onOpenBubblePicker = {
-                                    if (!bubblesEnabled) viewModel.setBubblesEnabled(true)
-                                    showBubblePicker = true
-                                },
+                                onOpenBubblePicker = { showBubblePicker = true },
                                 onToggleQuickControls = { showQuickControls = !showQuickControls },
                                 onToggleLessonPane = { showLessonPane = !showLessonPane },
                                 onOpenSettings = { showSettings = true }
                             )
 
-                            // Collapsible Quick Controls Strip (collapsed by default!)
-                            AnimatedVisibility(visible = showQuickControls) {
+                            // Collapsible Quick Controls Strip with crisp spring animation (collapsed by default!)
+                            AnimatedVisibility(
+                                visible = showQuickControls,
+                                enter = expandVertically(
+                                    animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+                                ) + fadeIn(animationSpec = tween(180)),
+                                exit = shrinkVertically(
+                                    animationSpec = spring(stiffness = Spring.StiffnessMedium)
+                                ) + fadeOut(animationSpec = tween(140))
+                            ) {
                                 VisibilityBar(
-                                    bubblesEnabled = bubblesEnabled,
+                                    overlayBubblesEnabled = localSettings.overlayBubblesEnabled && hasOverlayPermission,
+                                    immersiveFullscreen = localSettings.immersiveFullscreen,
                                     autoFork = prefs.autoFork,
                                     replyLength = prefs.replyLength.toInt(),
-                                    activeProf = activeProf,
+                                    accentColor = accentColor,
                                     dockSide = dockSide,
                                     isTablet = isMediumTablet,
-                                    onToggleBubbles = { viewModel.setBubblesEnabled(!bubblesEnabled) },
+                                    onToggleOverlayBubbles = {
+                                        toggleOverlayBubbles(!(localSettings.overlayBubblesEnabled && hasOverlayPermission))
+                                    },
+                                    onToggleImmersiveFullscreen = {
+                                        viewModel.setImmersiveFullscreen(!localSettings.immersiveFullscreen)
+                                    },
                                     onToggleAutoFork = { viewModel.setAutoFork(!prefs.autoFork) },
                                     onReplyLengthChange = { viewModel.setReplyLength(it) },
                                     onToggleDockSide = {
@@ -288,7 +450,11 @@ fun ProfWorkspaceScreen(
                             }
 
                             // Undo Fork Banner
-                            AnimatedVisibility(visible = pendingForkUndo != null) {
+                            AnimatedVisibility(
+                                visible = pendingForkUndo != null,
+                                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                                exit = shrinkVertically() + fadeOut()
+                            ) {
                                 pendingForkUndo?.let { undo ->
                                     Row(
                                         modifier = Modifier
@@ -336,61 +502,72 @@ fun ProfWorkspaceScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
+                                    .clipToBounds()
                             ) {
-                                when {
-                                    sessionsState is UiState.Loading -> {
-                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                            CircularProgressIndicator(color = accentColor)
-                                        }
-                                    }
-                                    sessionsState is UiState.Error -> {
-                                        ErrorPlaceholder(message = (sessionsState as UiState.Error).message)
-                                    }
-                                    messages.isEmpty() && streamingTurn == null -> {
-                                        EmptyWelcomeState(
-                                            allProfs = allProfs,
-                                            activeProf = activeProf,
-                                            isTablet = isMediumTablet,
-                                            onPickStarter = { profId, prompt ->
-                                                viewModel.setLocalProfOverride(profId)
-                                                viewModel.sendPrompt(prompt, AskMode.EXPLAIN)
-                                            }
-                                        )
-                                    }
-                                    else -> {
-                                        val listState = rememberLazyListState()
-                                        LaunchedEffect(messages.size, streamingTurn?.displayText?.length) {
-                                            if (messages.isNotEmpty()) {
-                                                listState.animateScrollToItem(messages.lastIndex)
+                                key(activeSessionId ?: "__draft__") {
+                                    when {
+                                        sessionsState is UiState.Loading || messagesState is UiState.Loading -> {
+                                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                CircularProgressIndicator(color = accentColor)
                                             }
                                         }
-                                        LazyColumn(
-                                            state = listState,
-                                            contentPadding = PaddingValues(
-                                                horizontal = if (isMediumTablet) 28.dp else 14.dp,
-                                                vertical = 14.dp
-                                            ),
-                                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                                            modifier = Modifier.fillMaxSize()
-                                        ) {
-                                            itemsIndexed(messages, key = { _, m -> m.id }) { _, msg ->
-                                                val isStreamingThis =
-                                                    streamingTurn?.sessionId == activeSessionId &&
-                                                        streamingTurn?.messageId == msg.id
-                                                Box(
-                                                    contentAlignment = Alignment.Center,
-                                                    modifier = Modifier.fillMaxWidth()
-                                                ) {
-                                                    MessageBubble(
-                                                        message = msg,
-                                                        streaming = if (isStreamingThis) streamingTurn else null,
-                                                        allProfs = allProfs,
-                                                        fontScale = prefs.fontScale.toFloat(),
-                                                        onRetry = { viewModel.retryFailedTurn(msg) },
-                                                        onOpenFork = { forkId -> viewModel.selectSession(forkId) },
-                                                        onGradeQuiz = { quality -> viewModel.gradeQuiz(msg, quality) },
-                                                        modifier = Modifier.widthIn(max = 780.dp)
-                                                    )
+                                        sessionsState is UiState.Error -> {
+                                            ErrorPlaceholder(message = (sessionsState as UiState.Error).message)
+                                        }
+                                        messages.isEmpty() && streamingTurn == null -> {
+                                            EmptyWelcomeState(
+                                                allProfs = allProfs,
+                                                activeProf = activeProf,
+                                                isTablet = isMediumTablet,
+                                                onPickStarter = { profId, prompt ->
+                                                    viewModel.setLocalProfOverride(profId)
+                                                    viewModel.sendPrompt(prompt, AskMode.EXPLAIN)
+                                                }
+                                            )
+                                        }
+                                        else -> {
+                                            val listState = rememberLazyListState()
+                                            LaunchedEffect(messages.size, streamingTurn?.displayText?.length) {
+                                                if (messages.isNotEmpty()) {
+                                                    listState.animateScrollToItem(messages.lastIndex)
+                                                }
+                                            }
+                                            LazyColumn(
+                                                state = listState,
+                                                contentPadding = PaddingValues(
+                                                    horizontal = if (isMediumTablet) 28.dp else 14.dp,
+                                                    vertical = 14.dp
+                                                ),
+                                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(palette.bgApp)
+                                            ) {
+                                                itemsIndexed(messages, key = { _, m -> m.id }) { _, msg ->
+                                                    val isStreamingThis =
+                                                        streamingTurn?.sessionId == activeSessionId &&
+                                                            streamingTurn?.messageId == msg.id
+                                                    Box(
+                                                        contentAlignment = Alignment.Center,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .animateItem(
+                                                                fadeInSpec = tween(180),
+                                                                placementSpec = null,
+                                                                fadeOutSpec = null
+                                                            )
+                                                    ) {
+                                                        MessageBubble(
+                                                            message = msg,
+                                                            streaming = if (isStreamingThis) streamingTurn else null,
+                                                            allProfs = allProfs,
+                                                            fontScale = localSettings.fontScale,
+                                                            onRetry = { viewModel.retryFailedTurn(msg) },
+                                                            onOpenFork = { forkId -> viewModel.selectSession(forkId) },
+                                                            onGradeQuiz = { quality -> viewModel.gradeQuiz(msg, quality) },
+                                                            modifier = Modifier.widthIn(max = 780.dp)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -437,23 +614,6 @@ fun ProfWorkspaceScreen(
                                 )
                             }
                         }
-
-                        // Draggable Messenger-style floating session chat bubbles
-                        if (bubblesEnabled && sessions.any { !it.archived }) {
-                            ChatBubbleOverlay(
-                                sessions = sessions,
-                                pinnedIds = openTabIds,
-                                activeSessionId = activeSessionId,
-                                allProfs = allProfs,
-                                isStreaming = streamingTurn != null,
-                                streamingSessionId = streamingTurn?.sessionId,
-                                dueLesson = dueLesson,
-                                onSelectSession = viewModel::selectSession,
-                                onUnpinSession = viewModel::closeTab,
-                                onOpenPicker = { showBubblePicker = true },
-                                onHideBubbles = { viewModel.setBubblesEnabled(false) }
-                            )
-                        }
                     }
                 }
             }
@@ -471,7 +631,7 @@ fun ProfWorkspaceScreen(
                         LessonDetailPane(
                             lesson = selectedLesson,
                             prof = lessonProf,
-                            fontScale = prefs.fontScale.toFloat(),
+                            fontScale = localSettings.fontScale,
                             onClose = { showLessonPane = false },
                             onReview = { viewModel.startReviewTab(selectedLesson) },
                             onResume = { viewModel.resumeLessonTab(selectedLesson) },
@@ -508,7 +668,7 @@ fun ProfWorkspaceScreen(
                         LessonDetailPane(
                             lesson = selectedLesson,
                             prof = lessonProf,
-                            fontScale = prefs.fontScale.toFloat(),
+                            fontScale = localSettings.fontScale,
                             onClose = { showLessonPane = false },
                             onReview = { showLessonPane = false; viewModel.startReviewTab(selectedLesson) },
                             onResume = { showLessonPane = false; viewModel.resumeLessonTab(selectedLesson) },
@@ -529,30 +689,101 @@ fun ProfWorkspaceScreen(
                     onCreateNew = { profId -> viewModel.createNewSession(profId) },
                     onTogglePin = { sid -> viewModel.toggleBubblePin(sid) },
                     onOpenSession = { sid -> viewModel.selectSession(sid) },
+                    onDeleteSession = { sid -> viewModel.deleteSession(sid) },
                     onForkAside = { viewModel.forkQuickAside() },
                     onPinRecentTop3 = { viewModel.pinRecentBubbles() },
                     onReviewDueLesson = { lesson -> viewModel.startReviewTab(lesson) }
                 )
             }
 
+            if (showOverlayPermissionDialog) {
+                AlertDialog(
+                    onDismissRequest = { showOverlayPermissionDialog = false },
+                    containerColor = palette.bgCard,
+                    title = { Text("Keep bubbles over other apps", color = palette.textMain) },
+                    text = {
+                        Text(
+                            text = "To let Prof's chat bubbles stay on screen when you close the app and open a mini chat window (like Messenger), Android requires the \"Display over other apps\" permission.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textMuted
+                        )
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showOverlayPermissionDialog = false }) {
+                            Text("Not now")
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                showOverlayPermissionDialog = false
+                                viewModel.setOverlayBubblesEnabled(true)
+                                OverlayPermissionHelper.openOverlayPermissionSettings(context)
+                            },
+                            modifier = Modifier.testTag("open_overlay_settings_button")
+                        ) {
+                            Text("Open Settings")
+                        }
+                    }
+                )
+            }
+
             if (showSettings) {
                 SettingsSheet(
                     prefs = prefs,
+                    localSettings = localSettings,
                     allProfs = allProfs,
                     customProfs = customProfs,
-                    bubblesEnabled = bubblesEnabled,
+                    hasOverlayPermission = hasOverlayPermission,
+                    activeProfAccent = activeProfAccent,
                     userEmail = userEmail,
                     onDismiss = { showSettings = false },
                     onSetTheme = viewModel::setTheme,
+                    onSetAccentMode = viewModel::setAccentMode,
+                    onPickCustomAccentHex = viewModel::setCustomAccentHex,
+                    onSetFontChoice = viewModel::setFontChoice,
                     onSetFontScale = viewModel::setFontScale,
+                    onSetImmersiveFullscreen = viewModel::setImmersiveFullscreen,
                     onSetReplyLength = viewModel::setReplyLength,
-                    onSetBubblesEnabled = viewModel::setBubblesEnabled,
+                    onToggleOverlayBubbles = { enable -> toggleOverlayBubbles(enable) },
+                    onRequestOverlayPermission = { showOverlayPermissionDialog = true },
                     onSetAutoFork = viewModel::setAutoFork,
                     onSetDefaultProf = viewModel::setDefaultProf,
                     onSetDockSide = viewModel::setDockSide,
                     onDeleteCustomProf = viewModel::deleteCustomProf,
+                    onOpenProfDesigner = { target ->
+                        architectTargetProf = target
+                        showProfArchitect = true
+                    },
                     onSignOut = {
+                        ChatHeadOverlayService.stop(context)
                         signOutFromProf(credentialManager = credentialManager, scope = scope)
+                    }
+                )
+            }
+
+            if (showProfArchitect) {
+                ProfArchitectSheet(
+                    targetProf = architectTargetProf,
+                    onDismiss = {
+                        showProfArchitect = false
+                        architectTargetProf = null
+                    },
+                    onSwitchToManualForm = {
+                        showProfArchitect = false
+                        architectTargetProf = null
+                        showAddProf = true
+                    },
+                    onApplyDraft = { draft ->
+                        viewModel.saveCustomProf(
+                            id = draft.id,
+                            name = draft.name,
+                            title = draft.title,
+                            accent = draft.accent,
+                            description = draft.description,
+                            keywordsRaw = draft.keywords.joinToString(", "),
+                            systemHint = draft.systemHint
+                        )
                     }
                 )
             }
@@ -582,13 +813,27 @@ fun ProfWorkspaceScreen(
  * Tapping the session title pill opens the Bubble Session Picker;
  * tapping the Tune icon expands/collapses the quick controls strip.
  */
+private sealed class TopBarCutoutMode {
+    data object None : TopBarCutoutMode()
+    data class CenterSplit(
+        val leftWingWidthPx: Int,
+        val gapWidthPx: Int,
+        val topPaddingPx: Int,
+        val minBarHeightPx: Int
+    ) : TopBarCutoutMode()
+    data class StartPad(val padPx: Int, val minBarHeightPx: Int) : TopBarCutoutMode()
+    data class EndPad(val padPx: Int, val minBarHeightPx: Int) : TopBarCutoutMode()
+    data class BelowNotch(val topPaddingPx: Int) : TopBarCutoutMode()
+}
+
 @Composable
 private fun SlimSessionHeader(
     isTablet: Boolean,
+    immersiveFullscreen: Boolean,
     activeSession: SessionDoc?,
     activeProf: ProfDoc,
+    accentColor: Color,
     pinnedCount: Int,
-    bubblesEnabled: Boolean,
     quickControlsExpanded: Boolean,
     hasLinkedLesson: Boolean,
     onMenuClick: () -> Unit,
@@ -598,20 +843,95 @@ private fun SlimSessionHeader(
     onOpenSettings: () -> Unit
 ) {
     val palette = ProfColors.current
-    val accent = parseProfAccent(activeProf.accent)
+    val accent = accentColor
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val config = LocalConfiguration.current
 
-    Surface(
-        color = palette.bgSidebar,
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
+    var headerLeftPx by remember { mutableIntStateOf(0) }
+    var headerTopPx by remember { mutableIntStateOf(0) }
+    var headerWidthPx by remember { mutableIntStateOf(0) }
+
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (quickControlsExpanded) 180f else 0f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        label = "chevron_rotation"
+    )
+
+    // Compute exact real-world DisplayCutout clearance when in immersive fullscreen mode.
+    val cutoutMode = remember(
+        immersiveFullscreen,
+        headerLeftPx,
+        headerTopPx,
+        headerWidthPx,
+        config.orientation,
+        config.screenWidthDp
     ) {
+        if (!immersiveFullscreen || headerWidthPx <= 0) {
+            return@remember TopBarCutoutMode.None
+        }
+        val cutout = ViewCompat.getRootWindowInsets(view)?.displayCutout
+            ?: return@remember TopBarCutoutMode.None
+        val gapBufferPx = with(density) { 8.dp.roundToPx() }
+        val minWingPx = with(density) { 104.dp.roundToPx() }
+        val defaultBarPx = with(density) { 46.dp.roundToPx() }
+        val edgeSnapPx = with(density) { 28.dp.roundToPx() }
+
+        val headerRightPx = headerLeftPx + headerWidthPx
+        val checkBottomPx = headerTopPx + maxOf(defaultBarPx, cutout.safeInsetTop + with(density) { 12.dp.roundToPx() })
+
+        val intersecting = cutout.boundingRects.filter { rect ->
+            rect.width() > 0 &&
+                rect.height() > 0 &&
+                rect.top < checkBottomPx &&
+                rect.bottom > headerTopPx &&
+                rect.right > headerLeftPx &&
+                rect.left < headerRightPx
+        }
+        if (intersecting.isEmpty()) {
+            // No physical cutout overlaps this bar (e.g., tablet, or sidebar shifted it clear).
+            return@remember TopBarCutoutMode.None
+        }
+
+        val unionLeft = intersecting.minOf { it.left }
+        val unionRight = intersecting.maxOf { it.right }
+        val unionTop = intersecting.minOf { it.top }
+        val unionBottom = intersecting.maxOf { it.bottom }
+
+        val localLeft = (unionLeft - headerLeftPx).coerceIn(0, headerWidthPx)
+        val localRight = (unionRight - headerLeftPx).coerceIn(0, headerWidthPx)
+        val safeLeft = (localLeft - gapBufferPx).coerceAtLeast(0)
+        val safeRight = (localRight + gapBufferPx).coerceAtMost(headerWidthPx)
+        val cutoutBandHeightPx = (unionBottom - headerTopPx).coerceAtLeast(0)
+        val centeredMinHeightPx = maxOf(defaultBarPx, (unionBottom - unionTop) + with(density) { 8.dp.roundToPx() })
+        val topAlignOffsetPx = (unionTop - headerTopPx - with(density) { 4.dp.roundToPx() }).coerceAtLeast(0)
+
+        when {
+            localLeft <= edgeSnapPx && (headerWidthPx - safeRight) >= minWingPx -> {
+                TopBarCutoutMode.StartPad(padPx = safeRight, minBarHeightPx = centeredMinHeightPx)
+            }
+            (headerWidthPx - localRight) <= edgeSnapPx && safeLeft >= minWingPx -> {
+                TopBarCutoutMode.EndPad(padPx = headerWidthPx - safeLeft, minBarHeightPx = centeredMinHeightPx)
+            }
+            safeLeft >= minWingPx && (headerWidthPx - safeRight) >= minWingPx -> {
+                TopBarCutoutMode.CenterSplit(
+                    leftWingWidthPx = safeLeft,
+                    gapWidthPx = (safeRight - safeLeft).coerceAtLeast(0),
+                    topPaddingPx = topAlignOffsetPx,
+                    minBarHeightPx = centeredMinHeightPx
+                )
+            }
+            else -> {
+                // Extra-wide notch where splitting leaves wings too cramped — sit cleanly just underneath.
+                TopBarCutoutMode.BelowNotch(topPaddingPx = cutoutBandHeightPx + with(density) { 4.dp.roundToPx() })
+            }
+        }
+    }
+
+    val leftWingContent: @Composable (Modifier) -> Unit = { wingModifier ->
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = wingModifier
         ) {
             IconButton(onClick = onMenuClick, modifier = Modifier.testTag("toggle_sidebar_button")) {
                 Icon(
@@ -622,28 +942,35 @@ private fun SlimSessionHeader(
                 )
             }
 
-            // Compact clickable active session indicator -> opens Bubble Picker
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onOpenBubblePicker)
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
                     .testTag("active_session_pill")
             ) {
-                PersonaAvatar(prof = activeProf, size = 24.dp, showRing = true)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = activeSession?.title?.ifBlank { "New session" } ?: "Prof",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = palette.textMain,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                PersonaAvatar(prof = activeProf, size = 22.dp, showRing = true)
+                Spacer(Modifier.width(6.dp))
+                AnimatedContent(
+                    targetState = activeSession?.title?.ifBlank { "New session" } ?: "Prof",
+                    transitionSpec = {
+                        (fadeIn(tween(180)) + slideInVertically { it / 3 }) togetherWith fadeOut(tween(120))
+                    },
+                    label = "header_title_swap",
                     modifier = Modifier.weight(1f, fill = false)
-                )
+                ) { titleText ->
+                    Text(
+                        text = titleText,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = palette.textMain,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 if (pinnedCount > 1) {
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(
                         text = "· $pinnedCount",
                         fontSize = 11.sp,
@@ -652,20 +979,15 @@ private fun SlimSessionHeader(
                     )
                 }
             }
+        }
+    }
 
-            // Re-enable bubbles shortcut when hidden
-            if (!bubblesEnabled) {
-                IconButton(onClick = onOpenBubblePicker, modifier = Modifier.testTag("show_bubbles_button")) {
-                    Icon(
-                        Icons.Outlined.BubbleChart,
-                        contentDescription = "Show session bubbles",
-                        tint = accent,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-            }
-
-            // Collapsible Quick Controls toggle
+    val rightWingContent: @Composable (Modifier) -> Unit = { wingModifier ->
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End,
+            modifier = wingModifier
+        ) {
             IconButton(onClick = onToggleQuickControls, modifier = Modifier.testTag("toggle_quick_controls")) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -675,10 +997,12 @@ private fun SlimSessionHeader(
                         modifier = Modifier.size(18.dp)
                     )
                     Icon(
-                        imageVector = if (quickControlsExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                        imageVector = Icons.Outlined.KeyboardArrowDown,
                         contentDescription = null,
                         tint = if (quickControlsExpanded) accent else palette.textMuted,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier
+                            .size(14.dp)
+                            .rotate(chevronRotation)
                     )
                 }
             }
@@ -704,6 +1028,83 @@ private fun SlimSessionHeader(
             }
         }
     }
+
+    Surface(
+        color = palette.bgSidebar,
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (immersiveFullscreen) Modifier else Modifier.statusBarsPadding())
+            .onGloballyPositioned { coords ->
+                val pos = coords.positionInWindow()
+                headerLeftPx = pos.x.toInt()
+                headerTopPx = pos.y.toInt()
+                headerWidthPx = coords.size.width
+            }
+    ) {
+        when (val mode = cutoutMode) {
+            is TopBarCutoutMode.CenterSplit -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = with(density) { mode.topPaddingPx.toDp() })
+                        .heightIn(min = with(density) { mode.minBarHeightPx.toDp() })
+                ) {
+                    leftWingContent(Modifier.width(with(density) { mode.leftWingWidthPx.toDp() }))
+                    Spacer(Modifier.width(with(density) { mode.gapWidthPx.toDp() }))
+                    rightWingContent(Modifier.weight(1f))
+                }
+            }
+            is TopBarCutoutMode.StartPad -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = with(density) { mode.padPx.toDp() }, end = 4.dp)
+                        .heightIn(min = with(density) { mode.minBarHeightPx.toDp() })
+                ) {
+                    leftWingContent(Modifier.weight(1f))
+                    rightWingContent(Modifier)
+                }
+            }
+            is TopBarCutoutMode.EndPad -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 4.dp, end = with(density) { mode.padPx.toDp() })
+                        .heightIn(min = with(density) { mode.minBarHeightPx.toDp() })
+                ) {
+                    leftWingContent(Modifier.weight(1f))
+                    rightWingContent(Modifier)
+                }
+            }
+            is TopBarCutoutMode.BelowNotch -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = with(density) { mode.topPaddingPx.toDp() }, start = 4.dp, end = 4.dp)
+                        .height(48.dp)
+                ) {
+                    leftWingContent(Modifier.weight(1f))
+                    rightWingContent(Modifier)
+                }
+            }
+            TopBarCutoutMode.None -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .padding(horizontal = 4.dp)
+                ) {
+                    leftWingContent(Modifier.weight(1f))
+                    rightWingContent(Modifier)
+                }
+            }
+        }
+    }
     HorizontalDivider(color = palette.borderMain)
 }
 
@@ -720,7 +1121,7 @@ private fun MessageBubble(
 ) {
     val palette = ProfColors.current
     val prof = allProfs.firstOrNull { it.id.equals(message.profId, ignoreCase = true) }
-    val accent = parseProfAccent(prof?.accent)
+    val accent = MaterialTheme.colorScheme.primary
 
     if (message.role == "user") {
         Column(
@@ -737,7 +1138,8 @@ private fun MessageBubble(
             ) {
                 Text(
                     text = message.content,
-                    style = MaterialTheme.typography.bodyMedium,
+                    fontSize = (13.5f * fontScale).sp,
+                    lineHeight = (20f * fontScale).sp,
                     color = palette.textMain,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                 )
@@ -804,11 +1206,7 @@ private fun MessageBubble(
                         }
                     }
                     displayBody.isBlank() && streaming != null -> {
-                        Text(
-                            text = "Thinking…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.textMuted
-                        )
+                        TypingDotsIndicator(color = accent)
                     }
                     else -> {
                         ProfMarkdownView(
@@ -981,6 +1379,34 @@ private fun StarterCard(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun TypingDotsIndicator(color: Color) {
+    val transition = rememberInfiniteTransition(label = "workspace_typing_dots")
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(vertical = 4.dp)
+    ) {
+        repeat(3) { index ->
+            val offsetY by transition.animateFloat(
+                initialValue = 0f,
+                targetValue = -5f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 420, delayMillis = index * 120),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "typing_dot_$index"
+            )
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .graphicsLayer { translationY = offsetY }
+                    .background(color.copy(alpha = 0.78f), androidx.compose.foundation.shape.CircleShape)
+            )
+        }
     }
 }
 

@@ -1,16 +1,22 @@
 package com.example.ui.theme
 
+import android.os.Build
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.example.data.AccentMode
+import com.example.data.AppFontChoice
 import com.example.data.ProfThemeMode
 
 @Immutable
@@ -68,10 +74,40 @@ private val ProfShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
+fun resolveAccentColor(
+    context: android.content.Context,
+    isDark: Boolean,
+    accentMode: AccentMode,
+    customHex: String,
+    activeProfAccentHex: String? = null
+): Color {
+    val systemAccent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (isDark) dynamicDarkColorScheme(context).primary else dynamicLightColorScheme(context).primary
+    } else {
+        if (isDark) AndroidDefaultAccentDark else AndroidDefaultAccentLight
+    }
+    return when (accentMode) {
+        AccentMode.SYSTEM -> systemAccent
+        AccentMode.CUSTOM -> parseProfAccent(customHex, fallback = systemAccent)
+        AccentMode.PROF -> parseProfAccent(activeProfAccentHex, fallback = systemAccent)
+    }
+}
+
+@Composable
+fun rememberSystemAccentColor(isDark: Boolean): Color {
+    val context = LocalContext.current
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (isDark) dynamicDarkColorScheme(context).primary else dynamicLightColorScheme(context).primary
+    } else {
+        if (isDark) AndroidDefaultAccentDark else AndroidDefaultAccentLight
+    }
+}
+
 @Composable
 fun ProfTheme(
     themeMode: ProfThemeMode = ProfThemeMode.DARK,
-    accentColor: Color = AccentDev,
+    accentColor: Color? = null,
+    fontChoice: AppFontChoice = AppFontChoice.SOURCE_CODE_PRO,
     content: @Composable () -> Unit
 ) {
     val palette = when (themeMode) {
@@ -79,12 +115,14 @@ fun ProfTheme(
         ProfThemeMode.DARK -> DarkProfPalette
         ProfThemeMode.BLACK -> BlackProfPalette
     }
+    val resolvedAccent = accentColor ?: rememberSystemAccentColor(isDark = palette.isDark)
+    val onAccent = contrastOnAccent(resolvedAccent)
 
     val colorScheme = if (palette.isDark) {
         darkColorScheme(
-            primary = accentColor,
-            onPrimary = Color.White,
-            primaryContainer = accentColor.copy(alpha = 0.20f),
+            primary = resolvedAccent,
+            onPrimary = onAccent,
+            primaryContainer = resolvedAccent.copy(alpha = 0.20f),
             onPrimaryContainer = palette.textMain,
             secondary = AccentPhil,
             onSecondary = Color.White,
@@ -101,9 +139,9 @@ fun ProfTheme(
         )
     } else {
         lightColorScheme(
-            primary = accentColor,
-            onPrimary = Color.White,
-            primaryContainer = accentColor.copy(alpha = 0.14f),
+            primary = resolvedAccent,
+            onPrimary = onAccent,
+            primaryContainer = resolvedAccent.copy(alpha = 0.14f),
             onPrimaryContainer = palette.textMain,
             secondary = AccentPhil,
             onSecondary = Color.White,
@@ -123,7 +161,7 @@ fun ProfTheme(
     CompositionLocalProvider(LocalProfPalette provides palette) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = ProfTypography,
+            typography = profTypography(fontChoice),
             shapes = ProfShapes,
             content = content
         )

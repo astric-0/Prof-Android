@@ -20,8 +20,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.PersonAdd
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -85,14 +88,48 @@ fun SidebarPane(
     onResumeLesson: (LessonDoc) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAddProf: () -> Unit,
+    onOpenProfDesigner: (ProfDoc?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = ProfColors.current
     var sectionIndex by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var showArchived by remember { mutableStateOf(false) }
+    var pendingDeleteSession by remember { mutableStateOf<SessionDoc?>(null) }
     val today = remember { ProtocolParser.todayIso() }
     val dueCount = remember(lessons, today) { lessons.count { it.isDueOn(today) } }
+
+    pendingDeleteSession?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteSession = null },
+            containerColor = palette.bgCard,
+            title = { Text("Delete chat?", color = palette.textMain) },
+            text = {
+                Text(
+                    text = "\"${target.title.ifBlank { "Untitled session" }}\" and all its messages will be permanently deleted.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textMuted
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteSession = null }) {
+                    Text("Cancel")
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteSession(target.id)
+                        pendingDeleteSession = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_delete_session_button")
+                ) {
+                    Text("Delete")
+                }
+            }
+        )
+    }
 
     Column(
         modifier = modifier
@@ -217,8 +254,14 @@ fun SidebarPane(
                         }
                     }
 
-                    val filtered = remember(sessions, searchQuery, showArchived) {
+                    val filtered = remember(sessions, searchQuery, showArchived, activeSessionId) {
                         sessions.filter { it.archived == showArchived }
+                            .filterNot { s ->
+                                s.id != activeSessionId &&
+                                    (s.title.isBlank() || s.title == "New session") &&
+                                    s.seed.isNullOrBlank() &&
+                                    s.lessonSlug.isNullOrBlank()
+                            }
                             .filter {
                                 searchQuery.isBlank() ||
                                     it.title.contains(searchQuery, ignoreCase = true) ||
@@ -290,15 +333,16 @@ fun SidebarPane(
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
-                                    if (session.archived) {
-                                        IconButton(onClick = { onDeleteSession(session.id) }) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Delete,
-                                                contentDescription = "Delete session",
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
+                                    IconButton(
+                                        onClick = { pendingDeleteSession = session },
+                                        modifier = Modifier.testTag("delete_session_${session.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Delete,
+                                            contentDescription = "Delete session",
+                                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                     }
                                 }
                             }
@@ -442,19 +486,46 @@ fun SidebarPane(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            IconButton(
+                                onClick = { onOpenProfDesigner(prof) },
+                                modifier = Modifier.testTag("tweak_prof_${prof.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = "Tweak ${prof.name}",
+                                    tint = palette.textMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                     item {
-                        Button(
-                            onClick = onOpenAddProf,
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 4.dp)
-                                .testTag("add_custom_prof_button")
+                                .padding(top = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(Icons.Outlined.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text("Add Custom Prof")
+                            Button(
+                                onClick = { onOpenProfDesigner(null) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("design_prof_chat_button")
+                            ) {
+                                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Design Prof with Chat")
+                            }
+                            TextButton(
+                                onClick = onOpenAddProf,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("add_custom_prof_button")
+                            ) {
+                                Icon(Icons.Outlined.PersonAdd, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Quick manual form", fontSize = 12.sp)
+                            }
                         }
                     }
                 }
