@@ -1,0 +1,201 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidStringList(listVal, maxItems) {
+      return listVal is list && listVal.size() <= maxItems && (listVal.size() == 0 || listVal[0] is string);
+    }
+
+    function isValidSession(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() <= 160 &&
+             data.profId is string && data.profId.size() >= 1 && data.profId.size() <= 40 &&
+             (!('seed' in data) || (data.seed is string && data.seed.size() <= 16000)) &&
+             (!('routeFrom' in data) || (data.routeFrom is string && data.routeFrom.size() <= 128)) &&
+             (!('lessonSlug' in data) || (data.lessonSlug is string && data.lessonSlug.size() <= 128)) &&
+             isValidStringList(data.tags, 10) &&
+             data.archived is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatMessage(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.role is string && data.role in ['user', 'assistant', 'note'] &&
+             data.content is string && data.content.size() <= 64000 &&
+             isValidStringList(data.corrections, 20) &&
+             (!('reviewScore' in data) || (data.reviewScore is int && data.reviewScore >= 0 && data.reviewScore <= 100)) &&
+             (!('reviewOf' in data) || (data.reviewOf is int && data.reviewOf >= 0 && data.reviewOf <= 100)) &&
+             (!('reviewQuality' in data) || (data.reviewQuality is string && data.reviewQuality in ['again', 'good', 'easy'])) &&
+             (!('forkId' in data) || (data.forkId is string && data.forkId.size() <= 128)) &&
+             (!('error' in data) || (data.error is string && data.error.size() <= 2000)) &&
+             (!('profId' in data) || (data.profId is string && data.profId.size() <= 40)) &&
+             data.seq is int && data.seq >= 0 && data.seq <= 100000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLesson(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             isValidStringList(data.tags, 10) &&
+             data.summary is string && data.summary.size() <= 500 &&
+             data.markdown is string && data.markdown.size() <= 100000 &&
+             data.createdDate is string && data.createdDate.size() <= 20 &&
+             data.profId is string && data.profId.size() <= 40 &&
+             data.reviewStep is int && data.reviewStep >= 0 && data.reviewStep <= 10 &&
+             (!('nextReviewDate' in data) || (data.nextReviewDate is string && data.nextReviewDate.size() <= 20)) &&
+             (!('lastQuality' in data) || (data.lastQuality is string && data.lastQuality in ['again', 'good', 'easy'])) &&
+             (!('lastScore' in data) || (data.lastScore is int && data.lastScore >= 0 && data.lastScore <= 100)) &&
+             (!('lastOf' in data) || (data.lastOf is int && data.lastOf >= 0 && data.lastOf <= 100)) &&
+             data.reviewCount is int && data.reviewCount >= 0 && data.reviewCount <= 10000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProfPersona(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.accent is string && data.accent.size() >= 4 && data.accent.size() <= 16 &&
+             data.description is string && data.description.size() <= 400 &&
+             isValidStringList(data.keywords, 60) &&
+             data.systemHint is string && data.systemHint.size() >= 1 && data.systemHint.size() <= 4000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPreferences(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.theme is string && data.theme in ['light', 'dark', 'black'] &&
+             data.ghostMode is bool &&
+             data.ghostOpacity is number && data.ghostOpacity >= 0.15 && data.ghostOpacity <= 1.0 &&
+             data.activeOpacity is number && data.activeOpacity >= 0.4 && data.activeOpacity <= 1.0 &&
+             data.fadeDelayMs is int && data.fadeDelayMs >= 0 && data.fadeDelayMs <= 3000 &&
+             data.showVisibilityBar is bool &&
+             data.autoFork is bool &&
+             data.defaultProfId is string && data.defaultProfId.size() >= 1 && data.defaultProfId.size() <= 40 &&
+             data.dockSide is string && data.dockSide in ['left', 'right'] &&
+             data.fontScale is number && data.fontScale >= 0.8 && data.fontScale <= 1.3 &&
+             data.replyLength is int && data.replyLength >= 1 && data.replyLength <= 5 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /users/{userId}/sessions/{sessionId} {
+      allow get: if isOwner(userId) && isValidId(sessionId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(sessionId) &&
+                       incoming().keys().hasAll(['userId', 'title', 'profId', 'tags', 'archived', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'profId', 'seed', 'routeFrom', 'lessonSlug', 'tags', 'archived', 'createdAt', 'updatedAt']) &&
+                       isValidSession(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(sessionId) &&
+                       isValidSession(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'profId', 'seed', 'routeFrom', 'lessonSlug', 'tags', 'archived', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(sessionId);
+
+      match /messages/{messageId} {
+        allow get: if isOwner(userId) && isValidId(sessionId) && isValidId(messageId);
+        allow list: if isOwner(userId) && isValidId(sessionId);
+        allow create: if isOwner(userId) &&
+                         isValidId(sessionId) &&
+                         isValidId(messageId) &&
+                         incoming().keys().hasAll(['userId', 'role', 'content', 'corrections', 'seq', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'role', 'content', 'corrections', 'reviewScore', 'reviewOf', 'reviewQuality', 'forkId', 'error', 'profId', 'seq', 'createdAt', 'updatedAt']) &&
+                         isValidChatMessage(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(sessionId) &&
+                         isValidId(messageId) &&
+                         isValidChatMessage(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['content', 'corrections', 'reviewScore', 'reviewOf', 'reviewQuality', 'forkId', 'error', 'profId', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(sessionId) && isValidId(messageId);
+      }
+    }
+
+    match /users/{userId}/lessons/{lessonSlug} {
+      allow get: if isOwner(userId) && isValidId(lessonSlug);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(lessonSlug) &&
+                       incoming().keys().hasAll(['userId', 'title', 'tags', 'summary', 'markdown', 'createdDate', 'profId', 'reviewStep', 'reviewCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'tags', 'summary', 'markdown', 'createdDate', 'profId', 'reviewStep', 'nextReviewDate', 'lastQuality', 'lastScore', 'lastOf', 'reviewCount', 'createdAt', 'updatedAt']) &&
+                       isValidLesson(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(lessonSlug) &&
+                       isValidLesson(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'tags', 'summary', 'markdown', 'createdDate', 'profId', 'reviewStep', 'nextReviewDate', 'lastQuality', 'lastScore', 'lastOf', 'reviewCount', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(lessonSlug);
+    }
+
+    match /users/{userId}/profs/{profId} {
+      allow get: if isOwner(userId) && isValidId(profId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       isValidId(profId) &&
+                       incoming().keys().hasAll(['userId', 'name', 'title', 'accent', 'description', 'keywords', 'systemHint', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'name', 'title', 'accent', 'description', 'keywords', 'systemHint', 'createdAt', 'updatedAt']) &&
+                       isValidProfPersona(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       isValidId(profId) &&
+                       isValidProfPersona(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'title', 'accent', 'description', 'keywords', 'systemHint', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(profId);
+    }
+
+    match /users/{userId}/settings/{settingId} {
+      allow get: if isOwner(userId) && settingId == 'preferences';
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+                       settingId == 'preferences' &&
+                       incoming().keys().hasAll(['userId', 'theme', 'ghostMode', 'ghostOpacity', 'activeOpacity', 'fadeDelayMs', 'showVisibilityBar', 'autoFork', 'defaultProfId', 'dockSide', 'fontScale', 'replyLength', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'theme', 'ghostMode', 'ghostOpacity', 'activeOpacity', 'fadeDelayMs', 'showVisibilityBar', 'autoFork', 'defaultProfId', 'dockSide', 'fontScale', 'replyLength', 'createdAt', 'updatedAt']) &&
+                       isValidPreferences(incoming(), userId);
+      allow update: if isOwner(userId) &&
+                       settingId == 'preferences' &&
+                       isValidPreferences(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['theme', 'ghostMode', 'ghostOpacity', 'activeOpacity', 'fadeDelayMs', 'showVisibilityBar', 'autoFork', 'defaultProfId', 'dockSide', 'fontScale', 'replyLength', 'updatedAt']);
+      allow delete: if isOwner(userId) && settingId == 'preferences';
+    }
+  }
+}

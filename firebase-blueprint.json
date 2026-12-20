@@ -1,0 +1,127 @@
+{
+  "entities": {
+    "Session": {
+      "title": "Session",
+      "description": "A tutoring conversation tab owned by a user, optionally forked from another session or tied to a saved lesson.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "title": { "type": "string", "description": "Short topic title (1-4 words, Title Case)." },
+        "profId": { "type": "string", "description": "Active teaching persona ID (e.g., dev, phil, ric)." },
+        "seed": { "type": "string", "description": "Optional carried context injected when starting a forked or review session." },
+        "routeFrom": { "type": "string", "description": "Optional parent session ID for forked/aside threads." },
+        "lessonSlug": { "type": "string", "description": "Optional linked lesson slug." },
+        "tags": { "type": "array", "description": "Up to 10 lowercase subject tags." },
+        "archived": { "type": "boolean", "description": "Whether the tab is archived." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "title", "profId", "tags", "archived", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "A single message turn inside a tutoring session.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "role": { "type": "string", "enum": ["user", "assistant", "note"], "description": "Message speaker role." },
+        "content": { "type": "string", "description": "Clean Markdown body of the message." },
+        "corrections": { "type": "array", "description": "Optional correction-corner notes." },
+        "reviewScore": { "type": "integer", "description": "Quiz score numerator when quiz ends." },
+        "reviewOf": { "type": "integer", "description": "Quiz score denominator when quiz ends." },
+        "reviewQuality": { "type": "string", "enum": ["again", "good", "easy"], "description": "Spaced-repetition self-grade." },
+        "forkId": { "type": "string", "description": "ID of child session forked from this turn." },
+        "error": { "type": "string", "description": "Error message if turn failed." },
+        "profId": { "type": "string", "description": "Persona ID that generated this turn." },
+        "seq": { "type": "integer", "description": "Monotonic turn sequence number for stable ordering." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "role", "content", "corrections", "seq", "createdAt", "updatedAt"]
+    },
+    "Lesson": {
+      "title": "Lesson",
+      "description": "A saved structured Markdown lesson note with spaced-repetition review scheduling.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "title": { "type": "string", "description": "Lesson title." },
+        "tags": { "type": "array", "description": "Up to 10 tags." },
+        "summary": { "type": "string", "description": "One-line lesson summary." },
+        "markdown": { "type": "string", "description": "Full Markdown body." },
+        "createdDate": { "type": "string", "description": "ISO date YYYY-MM-DD." },
+        "profId": { "type": "string", "description": "Persona ID associated with this lesson." },
+        "reviewStep": { "type": "integer", "description": "Spaced-repetition ladder step (0..6)." },
+        "nextReviewDate": { "type": "string", "description": "ISO date YYYY-MM-DD for next review." },
+        "lastQuality": { "type": "string", "enum": ["again", "good", "easy"], "description": "Most recent review grade." },
+        "lastScore": { "type": "integer", "description": "Most recent quiz score numerator." },
+        "lastOf": { "type": "integer", "description": "Most recent quiz score denominator." },
+        "reviewCount": { "type": "integer", "description": "Total completed review grades." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "title", "tags", "summary", "markdown", "createdDate", "profId", "reviewStep", "reviewCount", "createdAt", "updatedAt"]
+    },
+    "ProfPersona": {
+      "title": "ProfPersona",
+      "description": "User-defined or customized teaching persona.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "name": { "type": "string", "description": "Persona display name." },
+        "title": { "type": "string", "description": "Persona subtitle." },
+        "accent": { "type": "string", "description": "Hex accent color string." },
+        "description": { "type": "string", "description": "Short persona summary." },
+        "keywords": { "type": "array", "description": "Routing keywords." },
+        "systemHint": { "type": "string", "description": "System instruction hint for Gemini." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "name", "title", "accent", "description", "keywords", "systemHint", "createdAt", "updatedAt"]
+    },
+    "Preferences": {
+      "title": "Preferences",
+      "description": "User tutor settings including theme, Ghost mode, reply length, and tablet dock side.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "theme": { "type": "string", "enum": ["light", "dark", "black"], "description": "UI theme mode." },
+        "ghostMode": { "type": "boolean", "description": "Enable ambient translucent Ghost dimming." },
+        "ghostOpacity": { "type": "number", "description": "Idle Ghost opacity (0.15..1.0)." },
+        "activeOpacity": { "type": "number", "description": "Focused opacity (0.4..1.0)." },
+        "fadeDelayMs": { "type": "integer", "description": "Delay before Ghost fade starts (ms)." },
+        "showVisibilityBar": { "type": "boolean", "description": "Show inline Ghost/Len control strip." },
+        "autoFork": { "type": "boolean", "description": "Automatically fork side/new topics into tabs." },
+        "defaultProfId": { "type": "string", "description": "Default persona mode (auto, dev, phil, ric, or custom)." },
+        "dockSide": { "type": "string", "enum": ["left", "right"], "description": "Sidebar dock side on tablets." },
+        "fontScale": { "type": "number", "description": "Markdown font size scale (0.8..1.3)." },
+        "replyLength": { "type": "integer", "description": "Real-time reply depth (1=Terse .. 5=Deep Dive)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "theme", "ghostMode", "ghostOpacity", "activeOpacity", "fadeDelayMs", "showVisibilityBar", "autoFork", "defaultProfId", "dockSide", "fontScale", "replyLength", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/Session" },
+      "description": "User's tutoring sessions."
+    },
+    "/users/{userId}/sessions/{sessionId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages belonging to a tutoring session."
+    },
+    "/users/{userId}/lessons/{lessonSlug}": {
+      "schema": { "$ref": "#/entities/Lesson" },
+      "description": "User's saved Markdown lessons and spaced-repetition state."
+    },
+    "/users/{userId}/profs/{profId}": {
+      "schema": { "$ref": "#/entities/ProfPersona" },
+      "description": "User's custom Prof personas."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/Preferences" },
+      "description": "User preferences (document ID 'preferences')."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Prof",
+  "description": "Multi-persona AI tutor with Dev, Phil, and Ric personas, real-time reply length control, interactive quizzes, spaced-repetition lessons, Ghost mode, and cloud sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
